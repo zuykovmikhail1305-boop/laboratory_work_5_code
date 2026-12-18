@@ -196,3 +196,24 @@ curl -s -X POST http://localhost:8000/bookings \
 ├── .env.example
 └── .env
 ```
+
+## Решение
+
+- Доменные тесты используют fake-репозитории. Для брони 10:00–11:00 разрешено касание с обеих сторон. Частичное пересечение слева и справа, полное совпадение и вложение в любую сторону дают `ValueError`. Дополнительно проверены общее начало или окончание при разной длительности, пересечение на одну секунду и свободные интервалы с зазором с обеих сторон. При каждом отказе, включая отсутствующую комнату, нулевую и отрицательную длительность, тест сравнивает список броней с копией до вызова.
+- Интеграционный тест создаёт комнату в PostgreSQL, вызывает `book_room` с настоящими репозиториями и отдельным `SELECT` по идентификатору брони проверяет `room_id`, `start_time` и `end_time`. Фикстура `db_session` откатывает транзакцию после теста.
+- В `.env.example` есть все пять настроек. Compose берёт из `.env` переменную `DATABASE_URL` для API и Alembic (хост `postgres`), а также `POSTGRES_USER`, `POSTGRES_PASSWORD` и `POSTGRES_DB` для PostgreSQL. Только pytest на компьютере нужен `TEST_DATABASE_URL` (хост `localhost`).
+- Docker кеширует установку зависимостей до копирования кода. Compose ждёт готовности PostgreSQL по `pg_isready` через TCP. Затем `entrypoint.sh` применяет миграции и запускает uvicorn. При ошибке миграции `set -e` завершает скрипт. Готовность API проверяется запросом `GET /health`.
+- `docker compose down` без `-v` сохраняет именованный том `postgres_data`. При следующем `up` PostgreSQL снова подключает его к `/var/lib/postgresql`, поэтому созданная через API бронь по-прежнему блокирует пересекающийся интервал.
+
+### Проверка в PowerShell
+
+В активированном окружении Python 3.12 с установленными зависимостями выполните из корня проекта
+
+```powershell
+pytest -m unit
+docker compose up -d --wait
+docker compose ps
+$env:TEST_DATABASE_URL = (Get-Content .env | Where-Object { $_ -like 'TEST_DATABASE_URL=*' }) -replace '^TEST_DATABASE_URL=', ''
+pytest -m integration
+pytest -m integration
+```
